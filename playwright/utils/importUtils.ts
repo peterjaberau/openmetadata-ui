@@ -1,0 +1,1319 @@
+/*
+ *  Copyright 2024 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import { expect, Page } from '@playwright/test';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import {
+  BULK_IMPORT_EXPORT_SQL_QUERY,
+  MAX_COLUMN_NAVIGATION_RETRIES,
+  RDG_ACTIVE_CELL_SELECTOR,
+} from '../constant/bulkImportExport';
+import { CUSTOM_PROPERTIES_ENTITIES } from '../constant/customProperty';
+import {
+  CUSTOM_PROPERTIES_TYPES,
+  FIELD_VALUES_CUSTOM_PROPERTIES,
+} from '../constant/glossaryImportExport';
+import { GlobalSettingOptions } from '../constant/settings';
+import {
+  clickOutside,
+  descriptionBox,
+  descriptionBoxReadOnly,
+  uuid,
+} from './common';
+import {
+  addCustomPropertiesForEntity,
+  fillTableColumnInputDetails,
+} from './customProperty';
+import { waitForAllLoadersToDisappear } from './entity';
+import { settingClick, SettingOptionsType } from './sidebar';
+
+const IMPORT_GRID_LOAD_MASK_SELECTOR =
+  '.om-rdg .inovua-react-toolkit-load-mask__background-layer';
+
+export const waitForImportGridLoadMaskToDisappear = async (
+  page: Page,
+  timeout = 30000
+) => {
+  await expect(page.locator(IMPORT_GRID_LOAD_MASK_SELECTOR)).toHaveCount(0, {
+    timeout,
+  });
+};
+
+export const createGlossaryTermRowDetails = () => {
+  return {
+    name: `playwright,glossaryTerm ${uuid()}`,
+    displayName: 'Playwright,Glossary Term',
+    description: `Playwright GlossaryTerm description.
+      Neque porro quisquam est qui dolorem ipsum quia dolor sit amet, consectetur, adipisci velit...
+      There is no one who loves pain itself, who seeks after it and wants to have it, simply because it is pain..`,
+    tag: 'PII.Sensitive',
+    synonyms: 'playwright,glossaryTerm,testing',
+    references: 'data;http:sandbox.com',
+  };
+};
+
+export const fillTextInputDetails = async (page: Page, text: string) => {
+  await page.keyboard.press('Enter', { delay: 100 });
+
+  const textboxLocator = page
+    .locator('.ant-layout-content')
+    .getByRole('textbox');
+
+  await expect(textboxLocator).toBeVisible();
+
+  await textboxLocator.fill(text);
+  await textboxLocator.press('Enter', { delay: 100 });
+};
+
+export const fillDescriptionDetails = async (
+  page: Page,
+  description: string
+) => {
+  await page.keyboard.press('Enter');
+  await page.click(descriptionBox);
+
+  await page.fill(descriptionBox, description);
+
+  await page.click('[data-testid="save"]');
+
+  await page.getByTestId('markdown-editor').waitFor({ state: 'detached' });
+};
+
+export const fillOwnerDetails = async (page: Page, owners: string[]) => {
+  await page.keyboard.press('Enter', { delay: 100 });
+
+  await expect(page.getByTestId('select-owner-tabs')).toBeVisible();
+
+  await expect(
+    page.locator('.ant-tabs-tab-active').getByText('Teams')
+  ).toBeVisible();
+
+  await waitForAllLoadersToDisappear(page);
+
+  const userListResponse = page.waitForResponse(
+    '/api/v1/search/query?q=&index=user&*'
+  );
+  await page.getByRole('tab', { name: 'Users' }).click();
+  await userListResponse;
+
+  await waitForAllLoadersToDisappear(page);
+
+  await page
+    .getByTestId('owner-select-users-search-bar')
+    .waitFor({ state: 'visible' });
+
+  await page.click('[data-testid="owner-select-users-search-bar"]');
+
+  for (const owner of owners) {
+    const searchOwner = page.waitForResponse(
+      'api/v1/search/query?q=*&index=user*'
+    );
+    await page.locator('[data-testid="owner-select-users-search-bar"]').clear();
+    await page.fill('[data-testid="owner-select-users-search-bar"]', owner);
+    await searchOwner;
+    await expect(
+      page.locator('[data-testid="select-owner-tabs"] [data-testid="loader"]')
+    ).toHaveCount(0);
+
+    await page.getByRole('listitem', { name: owner }).click();
+  }
+
+  await page
+    .locator('[id^="rc-tabs-"][id$="-panel-users"]')
+    .getByTestId('selectable-list-update-btn')
+    .click();
+
+  await page
+    .getByTestId('selectable-list-update-btn')
+    .waitFor({ state: 'detached' });
+};
+
+export const fillTeamOwnerDetails = async (page: Page, owners: string[]) => {
+  await page.keyboard.press('Enter', { delay: 100 });
+
+  await expect(page.getByTestId('select-owner-tabs')).toBeVisible();
+
+  await expect(
+    page.locator('.ant-tabs-tab-active').getByText('Users')
+  ).toBeVisible();
+
+  await waitForAllLoadersToDisappear(page);
+
+  await page
+    .locator("[data-testid='select-owner-tabs']")
+    .getByRole('tab', { name: 'Teams' })
+    .click();
+
+  await waitForAllLoadersToDisappear(page);
+
+  await page
+    .getByTestId('owner-select-teams-search-bar')
+    .waitFor({ state: 'visible' });
+
+  await page.click('[data-testid="owner-select-teams-search-bar"]');
+
+  for (const owner of owners) {
+    const searchOwner = page.waitForResponse(
+      'api/v1/search/query?q=*&index=team*'
+    );
+    await page.locator('[data-testid="owner-select-teams-search-bar"]').clear();
+    await page.fill('[data-testid="owner-select-teams-search-bar"]', owner);
+    await searchOwner;
+    await expect(
+      page.locator('[data-testid="select-owner-tabs"] [data-testid="loader"]')
+    ).toHaveCount(0);
+    await page.getByRole('listitem', { name: owner }).click();
+  }
+
+  await page
+    .locator('[id^="rc-tabs-"][id$="-panel-teams"]')
+    .getByTestId('selectable-list-update-btn')
+    .click();
+
+  await page
+    .getByTestId('selectable-list-update-btn')
+    .waitFor({ state: 'detached' });
+};
+
+export const fillEntityTypeDetails = async (page: Page, entityType: string) => {
+  await page.keyboard.press('Enter', { delay: 100 });
+
+  await page.getByTestId('entity-type-select').click();
+  await page.getByTitle(entityType, { exact: true }).nth(0).click();
+  await page.getByTestId('inline-save-btn').click();
+
+  await page.getByTestId('inline-save-btn').waitFor({ state: 'detached' });
+};
+
+export const fillTagDetails = async (page: Page, tag: string) => {
+  await page.keyboard.press('Enter', { delay: 100 });
+
+  await page.click('[data-testid="tag-selector"]');
+  const waitForQueryResponse = page.waitForResponse(
+    `/api/v1/search/query?q=*${encodeURIComponent(tag)}*`
+  );
+  await page.locator('[data-testid="tag-selector"] input').fill(tag);
+  await waitForQueryResponse;
+  await page.click(`[data-testid="tag-${tag}"]`);
+  await page.click('[data-testid="inline-save-btn"]');
+
+  await page.getByTestId('inline-save-btn').waitFor({ state: 'detached' });
+};
+
+export const fillGlossaryTermDetails = async (
+  page: Page,
+  glossary: { parent: string; name: string }
+) => {
+  await page.keyboard.press('Enter', { delay: 100 });
+
+  await waitForAllLoadersToDisappear(page);
+
+  await page.click('[data-testid="tag-selector"]');
+  const searchResponse = page.waitForResponse(
+    `/api/v1/search/query?q=**&index=glossaryTerm&**`
+  );
+  await page.locator('[data-testid="tag-selector"] input').fill(glossary.name);
+  await searchResponse;
+  await waitForAllLoadersToDisappear(page);
+  await page.getByTestId(`tag-"${glossary.parent}"."${glossary.name}"`).click();
+  await page.click('[data-testid="saveAssociatedTag"]');
+
+  await page.getByTestId('saveAssociatedTag').waitFor({ state: 'detached' });
+};
+
+export const fillDomainDetails = async (
+  page: Page,
+  domains: { name: string; displayName: string; fullyQualifiedName?: string }
+) => {
+  await page.keyboard.press('Enter');
+
+  await page.click(
+    '[data-testid="domain-selectable-tree"] [data-testid="searchbar"]'
+  );
+
+  const searchDomain = page.waitForResponse(
+    `/api/v1/search/query?q=*${encodeURIComponent(domains.name)}*`
+  );
+
+  await page
+    .getByTestId('domain-selectable-tree')
+    .getByTestId('searchbar')
+    .fill(domains.name);
+
+  await searchDomain;
+
+  await page.getByTestId(`tag-${domains.fullyQualifiedName}`).click();
+
+  await page.getByTestId('saveAssociatedTag').click();
+
+  await page.getByTestId('saveAssociatedTag').waitFor({ state: 'detached' });
+};
+
+export const fillStoredProcedureCode = async (page: Page) => {
+  await page.keyboard.press('Enter', { delay: 100 });
+
+  // Wait for the loader to disappear
+  await expect(page.locator('.ant-skeleton-content')).toHaveCount(0);
+
+  await page
+    .getByTestId('code-mirror-container')
+    .getByRole('textbox')
+    .fill(BULK_IMPORT_EXPORT_SQL_QUERY);
+
+  await page.getByTestId('save').click();
+
+  await page.getByTestId('schema-modal').waitFor({ state: 'detached' });
+};
+
+const editGlossaryCustomProperty = async (
+  page: Page,
+  propertyName: string,
+  type: string
+) => {
+  await page
+    .locator(
+      `[data-testid=${propertyName}] [data-testid='edit-icon-right-panel']`
+    )
+    .click();
+
+  if (type === CUSTOM_PROPERTIES_TYPES.STRING) {
+    await page
+      .getByTestId('value-input')
+      .fill(FIELD_VALUES_CUSTOM_PROPERTIES.STRING);
+    await page.getByTestId('inline-save-btn').click();
+
+    await expect(
+      page.getByTestId(propertyName).getByTestId('value')
+    ).toHaveText(FIELD_VALUES_CUSTOM_PROPERTIES.STRING);
+  }
+
+  if (type === CUSTOM_PROPERTIES_TYPES.MARKDOWN) {
+    await page.locator(descriptionBox).waitFor({ state: 'visible' });
+
+    await page
+      .locator(descriptionBox)
+      .fill(FIELD_VALUES_CUSTOM_PROPERTIES.MARKDOWN);
+
+    await clickOutside(page);
+
+    await page.getByTestId('markdown-editor').getByTestId('save').click();
+
+    await page.locator(descriptionBox).waitFor({ state: 'detached' });
+
+    await expect(
+      page.getByTestId(propertyName).locator(descriptionBoxReadOnly)
+    ).toContainText('### Overview');
+  }
+
+  if (type === CUSTOM_PROPERTIES_TYPES.SQL_QUERY) {
+    await page
+      .getByTestId('code-mirror-container')
+      .getByRole('textbox')
+      .fill(FIELD_VALUES_CUSTOM_PROPERTIES.SQL_QUERY);
+
+    await page.getByTestId('inline-save-btn').click();
+
+    await expect(
+      page.getByTestId(propertyName).locator('.CodeMirror-lines')
+    ).toContainText(FIELD_VALUES_CUSTOM_PROPERTIES.SQL_QUERY);
+  }
+
+  if (type === CUSTOM_PROPERTIES_TYPES.TABLE) {
+    const columns = FIELD_VALUES_CUSTOM_PROPERTIES.TABLE.columns;
+    const values = FIELD_VALUES_CUSTOM_PROPERTIES.TABLE.rows.split(',');
+
+    await page.locator('[data-testid="add-new-row"]').click();
+
+    await fillTableColumnInputDetails(page, values[0], columns[0]);
+
+    await fillTableColumnInputDetails(page, values[1], columns[1]);
+
+    await page.locator('[data-testid="update-table-type-property"]').click();
+
+    await expect(
+      page
+        .getByTestId(propertyName)
+        .getByRole('columnheader', { name: columns[0] })
+    ).toBeVisible();
+
+    await expect(
+      page.getByTestId(propertyName).getByRole('cell', { name: values[0] })
+    ).toBeVisible();
+  }
+};
+
+export const fillCustomPropertyDetails = async (
+  page: Page,
+  propertyListName: Record<string, string>
+) => {
+  await page.keyboard.press('Enter', { delay: 100 });
+
+  // Wait for the loader to disappear
+  await expect(page.locator('.ant-skeleton-content')).toHaveCount(0);
+
+  for (const propertyName of Object.values(CUSTOM_PROPERTIES_TYPES)) {
+    await editGlossaryCustomProperty(
+      page,
+      propertyListName[propertyName],
+      propertyName
+    );
+  }
+
+  await page.getByTestId('save').click();
+
+  await page
+    .getByTestId('custom-property-editor')
+    .waitFor({ state: 'detached' });
+};
+
+export const fillExtensionDetails = async (
+  page: Page,
+  propertyListName: Record<string, string>
+) => {
+  await page.keyboard.press('Enter', { delay: 100 });
+
+  await page
+    .getByTestId('custom-property-editor')
+    .waitFor({ state: 'attached' });
+
+  // Verify header text
+  await expect(page.getByTestId('header')).toContainText('Edit CustomProperty');
+
+  // Verify save and cancel buttons are visible
+  await expect(page.getByTestId('save')).toBeVisible();
+  await expect(page.getByTestId('cancel')).toBeVisible();
+
+  await waitForAllLoadersToDisappear(page);
+
+  // Wait for skeleton loader to disappear
+  await expect(page.locator('.ant-skeleton')).toHaveCount(0);
+
+  for (const propertyName of Object.values(CUSTOM_PROPERTIES_TYPES)) {
+    await editEntityCustomProperty(
+      page,
+      propertyListName[propertyName],
+      propertyName
+    );
+  }
+
+  await page.getByTestId('save').click();
+
+  await page
+    .getByTestId('custom-property-editor')
+    .waitFor({ state: 'detached' });
+};
+
+export const fillGlossaryRowDetails = async (
+  row: {
+    name: string;
+    displayName: string;
+    description: string;
+    synonyms: string;
+    relatedTerm: {
+      name: string;
+      parent: string;
+    };
+    references: string;
+    tag: string;
+    reviewers: string[];
+    owners: string[];
+  },
+  page: Page,
+  propertyListName?: Record<string, string>,
+  isBulkEdit?: boolean
+) => {
+  await moveToNextColumnWithVerification(page);
+
+  if (isBulkEdit) {
+    await expect(
+      page.locator('.rdg-cell[aria-selected="true"][aria-readonly="true"]')
+    ).toContainText(row.name);
+  } else {
+    await fillTextInputDetails(page, row.name);
+  }
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, row.displayName);
+
+  // Navigate to next cell and make cell editable
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillDescriptionDetails(page, row.description);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, row.synonyms);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillGlossaryTermDetails(page, row.relatedTerm);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, row.references);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTagDetails(page, row.tag);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillOwnerDetails(page, row.reviewers);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillOwnerDetails(page, row.owners);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, '#ccc');
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  const base64Src =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+  await fillTextInputDetails(page, base64Src);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  if (propertyListName) {
+    await fillExtensionDetails(page, propertyListName);
+  }
+};
+
+export const validateImportStatus = async (
+  page: Page,
+  status: { passed: string; failed: string; processed: string }
+) => {
+  await page.getByTestId('processed-row').waitFor();
+  await expect(page.getByTestId('processed-row')).toHaveText(status.processed);
+  await expect(page.getByTestId('passed-row')).toHaveText(status.passed);
+  await expect(page.getByTestId('failed-row')).toHaveText(status.failed);
+
+  await page.locator('.rdg-header-row').waitFor({ state: 'visible' });
+};
+
+export const uploadCSVAndWaitForGrid = async (
+  page: Page,
+  filePath: string,
+  options?: {
+    isContentString?: boolean;
+    tempFileName?: string;
+    csvImportCompletedPromise?: Promise<void>;
+  }
+): Promise<{ rowCount: number; tempFilePath?: string }> => {
+  const uploadWidget = page.getByTestId('upload-file-widget');
+  await uploadWidget.waitFor({ state: 'attached' });
+  let actualFilePath = filePath;
+  let tempFilePath: string | undefined;
+
+  if (options?.isContentString) {
+    const tempDir = os.tmpdir();
+    const tempFileName = options?.tempFileName || `temp-${Date.now()}.csv`;
+    tempFilePath = path.join(tempDir, tempFileName);
+    fs.writeFileSync(tempFilePath, filePath);
+    actualFilePath = tempFilePath;
+  }
+
+  await uploadWidget.setInputFiles([actualFilePath]);
+
+  if (options?.csvImportCompletedPromise) {
+    await options.csvImportCompletedPromise;
+  }
+
+  await page
+    .locator('.rdg-header-row')
+    .waitFor({ state: 'visible', timeout: 30000 });
+  const rowCount = await page.locator('.rdg-row').count();
+  return { rowCount, tempFilePath };
+};
+
+export const createDatabaseRowDetails = () => {
+  return {
+    name: `playwright,database,${uuid()}`,
+    displayName: 'Playwright,Database',
+    description: `Playwright Database description.
+    Neque porro quisquam est qui dolorem ipsum quia dolor sit amet, consectetur, adipisci velit...
+    There is no one who loves pain itself, who seeks after it and wants to have it, simply because it is pain..`,
+    tag: 'PII.Sensitive',
+    tier: 'Tier1',
+    entityType: 'Database',
+    retentionPeriod: '1 year',
+    sourceUrl: 'www.xyz.com',
+    certification: 'Certification.Gold',
+  };
+};
+
+export const createDatabaseSchemaRowDetails = () => {
+  return {
+    name: `playwright,database,schema ${uuid()}`,
+    displayName: 'Playwright,Database Schema',
+    description: `Playwright Database Schema description.
+    Neque porro quisquam est qui dolorem ipsum quia dolor sit amet, consectetur, adipisci velit...
+    There is no one who loves pain itself, who seeks after it and wants to have it, simply because it is pain..`,
+    tag: 'PII.Sensitive',
+    tier: 'Tier1',
+    retentionPeriod: '1 year',
+    sourceUrl: 'www.xy,z.com',
+    entityType: 'Database Schema',
+    certification: 'Certification.Gold',
+  };
+};
+
+export const createTableRowDetails = () => {
+  return {
+    name: `playwright,table ${uuid()}`,
+    displayName: 'Playwright,Table',
+    description: `Playwright Table description
+    Neque porro quisquam est qui dolorem ipsum quia dolor sit amet, consectetur, adipisci velit...
+    There is no one who loves pain itself, who seeks after it and wants to have it, simply because it is pain..`,
+    tag: 'PII.Sensitive',
+    tier: 'Tier1',
+    retentionPeriod: '1 year',
+    sourceUrl: 'www.xy,z.com',
+    entityType: 'Table',
+    certification: 'Certification.Gold',
+  };
+};
+
+export const createColumnRowDetails = () => {
+  return {
+    name: `playwright,column ${uuid()}`,
+    displayName: 'Playwright,Table column',
+    description: `Playwright Table column description
+    Neque porro quisquam est qui dolorem ipsum quia dolor sit amet, consectetur, adipisci velit...
+    There is no one who loves pain itself, who seeks after it and wants to have it, simply because it is pain..`,
+    dataTypeDisplay: 'struct<a:int,b:string,c:array<string>,d:struct<abc:int>>',
+    dataType: 'STRUCT',
+    tag: 'PII.Sensitive',
+    arrayDataType: 'INT',
+    dataLength: '10',
+    entityType: 'Column',
+  };
+};
+
+export const createColumnRowDetailsWithEncloseDot = () => {
+  return {
+    ...createColumnRowDetails(),
+    name: 'playwright.column ${uuid()',
+  };
+};
+
+export const createStoredProcedureRowDetails = () => {
+  return {
+    name: `playwright,storedprocedure,${uuid()}`,
+    displayName: 'Playwright,StoredProcedure',
+    description: `Playwright StoredProcedure description.
+      Neque porro quisquam est qui dolorem ipsum quia dolor sit amet, consectetur, adipisci velit...
+      There is no one who loves pain itself, who seeks after it and wants to have it, simply because it is pain..`,
+    tag: 'PII.Sensitive',
+    tier: 'Tier1',
+    entityType: 'Stored Procedure',
+    retentionPeriod: '1 year',
+    sourceUrl: 'www.xyz.com',
+    certification: 'Certification.Gold',
+  };
+};
+
+const editEntityCustomProperty = async (
+  page: Page,
+  propertyName: string,
+  type: string
+) => {
+  await page
+    .locator(
+      `[data-testid=${propertyName}] [data-testid='edit-icon-right-panel']`
+    )
+    .click();
+
+  if (type === CUSTOM_PROPERTIES_TYPES.STRING) {
+    await page
+      .getByTestId('value-input')
+      .fill(FIELD_VALUES_CUSTOM_PROPERTIES.STRING);
+    await page.getByTestId('inline-save-btn').click();
+  }
+
+  if (type === CUSTOM_PROPERTIES_TYPES.MARKDOWN) {
+    await page.locator(descriptionBox).waitFor({ state: 'visible' });
+
+    await page
+      .locator(descriptionBox)
+      .fill(FIELD_VALUES_CUSTOM_PROPERTIES.MARKDOWN);
+
+    await page.getByTestId('markdown-editor').getByTestId('save').click();
+
+    await page.locator(descriptionBox).waitFor({ state: 'detached' });
+  }
+
+  if (type === CUSTOM_PROPERTIES_TYPES.SQL_QUERY) {
+    await page
+      .getByTestId('code-mirror-container')
+      .getByRole('textbox')
+      .fill(FIELD_VALUES_CUSTOM_PROPERTIES.SQL_QUERY);
+
+    await page.getByTestId('inline-save-btn').click();
+  }
+
+  if (type === CUSTOM_PROPERTIES_TYPES.TABLE) {
+    const columns = FIELD_VALUES_CUSTOM_PROPERTIES.TABLE.columns;
+    const values = FIELD_VALUES_CUSTOM_PROPERTIES.TABLE.rows.split(',');
+
+    await page.locator('[data-testid="add-new-row"]').click();
+
+    await fillTableColumnInputDetails(page, values[0], columns[0]);
+
+    await fillTableColumnInputDetails(page, values[1], columns[1]);
+
+    await page.locator('[data-testid="update-table-type-property"]').click();
+  }
+};
+
+export const fillRowDetails = async (
+  row: {
+    name: string;
+    displayName: string;
+    description: string;
+    owners: string[];
+    teamOwners?: string[];
+    tag: string;
+    glossary: {
+      name: string;
+      parent: string;
+    };
+    tier: string;
+    certification: string;
+    retentionPeriod?: string;
+    sourceUrl?: string;
+    domains: {
+      name: string;
+      displayName: string;
+      fullyQualifiedName?: string;
+    };
+  },
+  page: Page,
+  customPropertyRecord?: Record<string, string>,
+  isFirstCellClick?: boolean,
+  isBulkEdit?: boolean
+) => {
+  if (!isFirstCellClick) {
+    await page.locator('.rdg-cell-name').last().click();
+  }
+
+  if (isBulkEdit) {
+    await expect(
+      page.locator('.rdg-cell[aria-selected="true"][aria-readonly="true"]')
+    ).toContainText(row.name);
+  } else {
+    const activeCell = page.locator(RDG_ACTIVE_CELL_SELECTOR);
+    const isActive = await activeCell.isVisible();
+
+    if (isActive) {
+      await fillTextInputDetails(page, row.name);
+    } else {
+      // Click the name cell again
+      await page.locator('.rdg-cell-name').last().click();
+      await fillTextInputDetails(page, row.name);
+    }
+  }
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, row.displayName);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillDescriptionDetails(page, row.description);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillOwnerDetails(page, row.owners);
+
+  if (row.teamOwners && row.teamOwners.length > 0) {
+    await fillTeamOwnerDetails(page, row.teamOwners);
+  }
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTagDetails(page, row.tag);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillGlossaryTermDetails(page, row.glossary);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+  await page.keyboard.press('Enter', { delay: 100 });
+
+  await page.click(`[data-testid="radio-btn-${row.tier}"]`);
+  await page.click(`[data-testid="update-tier-card"]`);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  const certificationResponse = page.waitForResponse(
+    '/api/v1/tags?parent=Certification*'
+  );
+  await page.keyboard.press('Enter', { delay: 100 });
+  await certificationResponse;
+
+  const certRadioBtn = page.getByTestId(`radio-btn-${row.certification}`);
+  await certRadioBtn.waitFor({ state: 'visible' });
+  await certRadioBtn.click();
+  await page.getByTestId('update-certification').click();
+
+  await moveToNextColumnWithVerification(page);
+
+  if (row.retentionPeriod) {
+    await fillTextInputDetails(page, row.retentionPeriod);
+
+    await moveToNextColumnWithVerification(page);
+  }
+  if (row.sourceUrl) {
+    await fillTextInputDetails(page, row.sourceUrl);
+
+    await moveToNextColumnWithVerification(page);
+  }
+
+  await fillDomainDetails(page, row.domains);
+
+  await moveToNextColumnWithVerification(page);
+
+  if (customPropertyRecord) {
+    await fillCustomPropertyDetails(page, customPropertyRecord);
+  }
+};
+
+export const fillColumnDetails = async (
+  row: {
+    name: string;
+    displayName: string;
+    description: string;
+    dataTypeDisplay: string;
+    dataType: string;
+    arrayDataType: string;
+    dataLength: string;
+    tag: string;
+    glossary: {
+      name: string;
+      parent: string;
+    };
+  },
+  page: Page
+) => {
+  await fillTextInputDetails(page, row.name);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, row.displayName);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillDescriptionDetails(page, row.description);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, row.dataTypeDisplay);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, row.dataType);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, row.arrayDataType);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, row.dataLength);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTagDetails(page, row.tag);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillGlossaryTermDetails(page, row.glossary);
+};
+
+export const pressKeyXTimes = async (
+  page: Page,
+  length: number,
+  key: string
+) => {
+  const maxRetries = 3;
+  const retryDelay = 1000; // 1 second delay between retries
+
+  for (let i = 0; i < length; i++) {
+    let retryCount = 0;
+    let success = false;
+
+    while (!success && retryCount < maxRetries) {
+      try {
+        // Wait for the active cell to be visible
+        const activeCell = page.locator(RDG_ACTIVE_CELL_SELECTOR);
+        await activeCell.waitFor({ state: 'visible', timeout: 5000 });
+
+        // Ensure the cell is focused
+        if (!(await activeCell.isVisible())) {
+          await activeCell.click({ timeout: 5000 });
+        }
+
+        // Perform the key press with a longer delay
+        await activeCell.press(key, { delay: 200 });
+
+        // Verify the key press was successful by checking if the cell is still active
+        // eslint-disable-next-line playwright/no-wait-for-timeout -- state update settling delay
+        await page.waitForTimeout(100);
+        const isStillActive = await activeCell.isVisible();
+
+        if (isStillActive) {
+          success = true;
+        } else {
+          // If cell lost focus, try to regain it
+          await activeCell.click({ timeout: 5000 });
+          retryCount++;
+          // eslint-disable-next-line playwright/no-wait-for-timeout -- retry backoff delay
+          await page.waitForTimeout(retryDelay);
+        }
+      } catch {
+        retryCount++;
+        // eslint-disable-next-line playwright/no-wait-for-timeout -- retry backoff delay
+        await page.waitForTimeout(retryDelay);
+      }
+    }
+  }
+};
+
+export const createCustomPropertiesForEntity = async (
+  page: Page,
+  type: GlobalSettingOptions
+) => {
+  let entity;
+  const propertyListName: Record<string, string> = {};
+
+  switch (type) {
+    case GlobalSettingOptions.DATABASES:
+      entity = CUSTOM_PROPERTIES_ENTITIES.entity_database;
+
+      break;
+    case GlobalSettingOptions.DATABASE_SCHEMA:
+      entity = CUSTOM_PROPERTIES_ENTITIES.entity_databaseSchema;
+
+      break;
+    case GlobalSettingOptions.TABLES:
+      entity = CUSTOM_PROPERTIES_ENTITIES.entity_table;
+
+      break;
+    case GlobalSettingOptions.GLOSSARY_TERM:
+      entity = CUSTOM_PROPERTIES_ENTITIES.entity_glossaryTerm;
+
+      break;
+    default:
+      break;
+  }
+
+  if (!entity) {
+    return propertyListName;
+  }
+
+  const propertiesList = Object.values(CUSTOM_PROPERTIES_TYPES);
+
+  for (const property of propertiesList) {
+    const propertyName = `pwcustomproperty${entity.name}test${uuid()}`;
+    propertyListName[property] = propertyName;
+
+    await settingClick(page, type as SettingOptionsType, true);
+
+    await addCustomPropertiesForEntity({
+      page,
+      propertyName,
+      customPropertyData: entity,
+      customType: property,
+      tableConfig: {
+        columns: FIELD_VALUES_CUSTOM_PROPERTIES.TABLE.columns,
+      },
+    });
+  }
+
+  return propertyListName;
+};
+
+export const fillRecursiveEntityTypeFQNDetails = async (
+  fullyQualifiedName: string,
+  entityType: string,
+  page: Page
+) => {
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillEntityTypeDetails(page, entityType);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, fullyQualifiedName);
+};
+
+export const fillRecursiveColumnDetails = async (
+  row: {
+    name: string;
+    displayName: string;
+    description: string;
+    tag: string;
+    glossary: {
+      name: string;
+      parent: string;
+    };
+    fullyQualifiedName: string;
+    entityType: string;
+    dataTypeDisplay: string;
+    dataType: string;
+    arrayDataType: string;
+    dataLength: string;
+  },
+  page: Page
+) => {
+  await page.locator('.rdg-cell-name').last().click();
+
+  const activeCell = page.locator(RDG_ACTIVE_CELL_SELECTOR);
+  const isActive = await activeCell.isVisible();
+
+  if (isActive) {
+    await fillTextInputDetails(page, row.name);
+  } else {
+    // Click the name cell again
+    await page.locator('.rdg-cell-name').last().click();
+    await fillTextInputDetails(page, row.name);
+  }
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, row.displayName);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillDescriptionDetails(page, row.description);
+
+  await pressKeyXTimes(page, 2, 'ArrowRight');
+
+  await fillTagDetails(page, row.tag);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+  await fillGlossaryTermDetails(page, row.glossary);
+
+  await pressKeyXTimes(page, 7, 'ArrowRight');
+
+  await fillEntityTypeDetails(page, row.entityType);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, row.fullyQualifiedName);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, row.dataTypeDisplay);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, row.dataType);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, row.arrayDataType);
+
+  await moveToNextColumnWithVerification(page);
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  await fillTextInputDetails(page, row.dataLength);
+};
+
+export const firstTimeGridAddRowAction = async (page: Page) => {
+  const firstRow = page.locator('.rdg-row').first();
+  if ((await firstRow.count()) > 0) {
+    const firstCell = page
+      .locator('.rdg-row')
+      .first()
+      .locator('.rdg-cell')
+      .first();
+
+    await expect(firstCell).toBeFocused();
+
+    await page.click('[data-testid="add-row-btn"]');
+
+    await expect(firstCell).not.toBeFocused(); // focus should get removed from first cell
+  } else {
+    await page.click('[data-testid="add-row-btn"]');
+  }
+
+  const lastRowFirstCell = page
+    .locator('.rdg-row')
+    .last()
+    .locator('.rdg-cell')
+    .first();
+
+  await expect(lastRowFirstCell).toBeFocused();
+};
+
+/**
+ * Moves to the next column with verification to prevent flakiness.
+ * Verifies that the column index actually changes after ArrowRight.
+ * If the column index doesn't change, keeps retrying ArrowRight until it changes.
+ */
+const moveToNextColumnWithVerification = async (page: Page): Promise<void> => {
+  const activeCell = page.locator(RDG_ACTIVE_CELL_SELECTOR);
+
+  const currentColIndex = await activeCell.getAttribute('aria-colindex');
+
+  await page.keyboard.press('ArrowRight', { delay: 100 });
+
+  let newColIndex = await activeCell.getAttribute('aria-colindex');
+  let retries = 0;
+
+  while (
+    currentColIndex === newColIndex &&
+    retries < MAX_COLUMN_NAVIGATION_RETRIES
+  ) {
+    await page.keyboard.press('ArrowRight', { delay: 100 });
+    newColIndex = await activeCell.getAttribute('aria-colindex');
+    retries++;
+  }
+};
+
+export const performDeleteOperationOnEntity = async (page: Page) => {
+  // Display Name Remove
+  await moveToNextColumnWithVerification(page);
+  await page.keyboard.press('Backspace');
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  // Description Remove
+  await moveToNextColumnWithVerification(page);
+  await page.keyboard.press('Backspace');
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  // Owners Remove
+  await moveToNextColumnWithVerification(page);
+  await page.keyboard.press('Backspace');
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  // Tag Remove
+  await moveToNextColumnWithVerification(page);
+  await page.keyboard.press('Backspace');
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  // Glossary Remove
+  await moveToNextColumnWithVerification(page);
+  await page.keyboard.press('Delete');
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  // Tier Remove
+  await moveToNextColumnWithVerification(page);
+  await page.keyboard.press('Delete');
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  // Certification Remove
+  await moveToNextColumnWithVerification(page);
+  await page.keyboard.press('Delete');
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  // Retention Period Remove
+  await moveToNextColumnWithVerification(page);
+  await page.keyboard.press('Delete');
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  // Source URL Remove
+  await moveToNextColumnWithVerification(page);
+  await page.keyboard.press('Delete');
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+
+  // Domains Remove
+  await moveToNextColumnWithVerification(page);
+  await page.keyboard.press('Delete');
+  await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+};
+
+export const performColumnSelectAndDeleteOperation = async (page: Page) => {
+  const displayNameHeader = page.getByRole('columnheader', {
+    name: 'Display Name',
+  });
+
+  const firstRow = page.locator('.rdg-row').first();
+  const firstCell = firstRow.locator('.rdg-cell').nth(1);
+
+  await displayNameHeader.click();
+
+  await expect(firstCell).not.toBeFocused();
+
+  await expect(displayNameHeader).toBeFocused();
+
+  await expect(page.locator('.rdg-cell-range-selections')).toHaveCount(9);
+
+  await page.keyboard.press('Delete');
+
+  await expect(
+    page.getByRole('gridcell', { name: 'Playwright,Database', exact: true })
+  ).not.toBeVisible(); // Display Name cell should be deleted
+};
+
+export const performBulkDownload = async (page: Page, fileName: string) => {
+  const downloadPromise = page.waitForEvent('download');
+
+  await page.click('[data-testid="manage-button"]');
+  await page
+    .getByTestId('manage-dropdown-list-container')
+    .waitFor({ state: 'visible' });
+  await page.click('[data-testid="export-button-title"]');
+
+  await expect(page.locator('.ant-modal-wrap')).toBeVisible();
+
+  await page.fill('#fileName', fileName);
+  await page.click('#submit-button');
+
+  await page.locator('.message-banner-wrapper').waitFor({ state: 'detached' });
+  const download = await downloadPromise;
+
+  // Wait for the download process to complete and save the downloaded file somewhere.
+  await download.saveAs('downloads/' + download.suggestedFilename());
+};
+
+/**
+ * Fill test case details in the grid
+ * All fields are optional to allow testing of required field validations
+ * Supports all test case CSV columns
+ * @param row - Test case row details
+ * @param page - Playwright page object
+ */
+export const fillTestCaseDetails = async (
+  row: {
+    name?: string;
+    displayName?: string;
+    description?: string;
+    testDefinition?: string;
+    entityFQN?: string;
+    testSuite?: string;
+    parameterValues?: string;
+    computePassedFailedRowCount?: string;
+    useDynamicAssertion?: string;
+    inspectionQuery?: string;
+    tags?: string;
+    glossary?: {
+      name: string;
+      parent: string;
+    };
+  },
+  page: Page
+) => {
+  // Fill name if provided
+  if (row.name) {
+    await fillTextInputDetails(page, row.name);
+  }
+  await page.keyboard.press('ArrowRight', { delay: 100 });
+
+  // Fill displayName if provided
+  if (row.displayName) {
+    await fillTextInputDetails(page, row.displayName);
+  }
+  await page.keyboard.press('ArrowRight', { delay: 100 });
+
+  // Fill description if provided
+  if (row.description) {
+    await fillDescriptionDetails(page, row.description);
+  }
+  await page.keyboard.press('ArrowRight', { delay: 100 });
+
+  // Fill testDefinition if provided
+  if (row.testDefinition) {
+    await fillTextInputDetails(page, row.testDefinition);
+  }
+  await page.keyboard.press('ArrowRight', { delay: 100 });
+
+  // Fill entityFQN if provided
+  if (row.entityFQN) {
+    await fillTextInputDetails(page, row.entityFQN);
+  }
+  await page.keyboard.press('ArrowRight', { delay: 100 });
+
+  // Fill testSuite if provided
+  if (row.testSuite) {
+    await fillTextInputDetails(page, row.testSuite);
+  }
+  await page.keyboard.press('ArrowRight', { delay: 100 });
+
+  // Fill parameterValues if provided
+  if (row.parameterValues) {
+    await fillTextInputDetails(page, row.parameterValues);
+  }
+  await page.keyboard.press('ArrowRight', { delay: 100 });
+
+  // Fill computePassedFailedRowCount if provided
+  if (row.computePassedFailedRowCount) {
+    await fillTextInputDetails(page, row.computePassedFailedRowCount);
+  }
+  await page.keyboard.press('ArrowRight', { delay: 100 });
+
+  // Fill useDynamicAssertion if provided
+  if (row.useDynamicAssertion) {
+    await fillTextInputDetails(page, row.useDynamicAssertion);
+  }
+  await page.keyboard.press('ArrowRight', { delay: 100 });
+
+  // Fill inspectionQuery if provided
+  if (row.inspectionQuery) {
+    await fillTextInputDetails(page, row.inspectionQuery);
+  }
+  await page.keyboard.press('ArrowRight', { delay: 100 });
+
+  // Fill tags if provided
+  if (row.tags) {
+    await fillTagDetails(page, row.tags);
+  }
+  await page.keyboard.press('ArrowRight', { delay: 100 });
+
+  // Fill glossaryTerms if provided
+  if (row.glossary) {
+    await fillGlossaryTermDetails(page, row.glossary);
+  }
+};
